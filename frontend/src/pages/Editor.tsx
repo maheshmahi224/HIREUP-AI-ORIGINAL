@@ -1431,79 +1431,87 @@ export function Editor() {
     <Shell fullBleed>
       <div className={`v2-editor-root ${mobileView === 'preview' ? 'v2-show-preview' : 'v2-show-editor'}`}>
         {/* Top Toolbar Header */}
-        <header className="v2-toolbar">
-          <div className="v2-toolbar-left">
-            <Link to="/dashboard" className="v2-back-link">← Dashboard</Link>
-            
-            {/* Mobile View Segmented Switcher */}
+        <header className="v2-toolbar-wrapper">
+          <div className="v2-toolbar">
+            <div className="v2-toolbar-left">
+              <Link to="/dashboard" className="v2-back-link">
+                <span className="v2-back-arrow">←</span>
+                <span className="v2-back-text">Dashboard</span>
+              </Link>
+              
+              <div className="v2-undo-redo">
+                <button type="button" disabled={!history.current.length} onClick={undo}>↩</button>
+                <button type="button" disabled={!future.current.length} onClick={redo}>↪</button>
+              </div>
+            </div>
+
+            <div className="v2-toolbar-center">
+              <input
+                className="v2-title-input"
+                value={draft.title}
+                onChange={(e) => update((r) => ({ ...r, title: e.target.value }))}
+                placeholder="Resume Title"
+              />
+              <span className="v2-save-status">{saveState === 'saving' ? '⏳ Saving...' : '✓ Saved'}</span>
+              {!isCurrentStatePaid && (
+                <span className="v2-unpaid-notice-badge" title="Changes to resume text or design require a new ₹30 entitlement">
+                  Changes require new ₹30 download
+                </span>
+              )}
+              {isCurrentStatePaid && (
+                <span className="v2-paid-notice-badge">
+                  Paid State Unlocked ✓
+                </span>
+              )}
+            </div>
+
+            <div className="v2-toolbar-right">
+              <select
+                className="v2-template-select"
+                value={draft.templateId}
+                onChange={(e) => update((r) => ({ ...r, templateId: e.target.value }))}
+              >
+                {TEMPLATES_META.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </select>
+
+              <div className="v2-zoom-group">
+                <button type="button" onClick={() => { setZoomMode('custom'); setZoom((z) => Math.max(0.3, z - 0.08)); }}>–</button>
+                <span>{Math.round(zoom * 100)}%</span>
+                <button type="button" onClick={() => { setZoomMode('custom'); setZoom((z) => Math.min(1.5, z + 0.08)); }}>+</button>
+                <button type="button" onClick={() => setZoomMode('fit')}>Fit</button>
+              </div>
+
+              <button type="button" className="v2-ai-trigger-btn" onClick={() => selectWorkspace('ai')}>⚡ AI Assistant</button>
+              <button type="button" className="v2-download-btn" onClick={download} disabled={paying}>
+                {isCurrentStatePaid ? (
+                  <>Download PDF 📥</>
+                ) : (
+                  <>Download PDF 📥 <span className="v2-price-tag">₹30</span></>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile View Segmented Switcher (Dedicated Sub-bar) */}
+          <div className="v2-mobile-subbar">
             <div className="v2-mobile-view-toggle">
               <button
                 type="button"
                 className={mobileView === 'editor' ? 'active' : ''}
                 onClick={() => setMobileView('editor')}
               >
-                ✏️ Edit
+                ✏️ Edit Mode
               </button>
               <button
                 type="button"
                 className={mobileView === 'preview' ? 'active' : ''}
                 onClick={() => setMobileView('preview')}
               >
-                📄 Preview
+                📄 A4 Preview
               </button>
             </div>
-
-            <div className="v2-undo-redo">
-              <button type="button" disabled={!history.current.length} onClick={undo}>↩</button>
-              <button type="button" disabled={!future.current.length} onClick={redo}>↪</button>
-            </div>
-          </div>
-
-          <div className="v2-toolbar-center">
-            <input
-              className="v2-title-input"
-              value={draft.title}
-              onChange={(e) => update((r) => ({ ...r, title: e.target.value }))}
-            />
-            <span className="v2-save-status">{saveState === 'saving' ? '⏳ Saving...' : '✓ Saved'}</span>
-            {!isCurrentStatePaid && (
-              <span className="v2-unpaid-notice-badge" title="Changes to resume text or design require a new ₹30 entitlement">
-                Changes require new ₹30 download
-              </span>
-            )}
-            {isCurrentStatePaid && (
-              <span className="v2-paid-notice-badge">
-                Paid State Unlocked ✓
-              </span>
-            )}
-          </div>
-
-          <div className="v2-toolbar-right">
-            <select
-              className="v2-template-select"
-              value={draft.templateId}
-              onChange={(e) => update((r) => ({ ...r, templateId: e.target.value }))}
-            >
-              {TEMPLATES_META.map((t) => (
-                <option key={t.id} value={t.id}>{t.name}</option>
-              ))}
-            </select>
-
-            <div className="v2-zoom-group">
-              <button type="button" onClick={() => { setZoomMode('custom'); setZoom((z) => Math.max(0.3, z - 0.08)); }}>–</button>
-              <span>{Math.round(zoom * 100)}%</span>
-              <button type="button" onClick={() => { setZoomMode('custom'); setZoom((z) => Math.min(1.5, z + 0.08)); }}>+</button>
-              <button type="button" onClick={() => setZoomMode('fit')}>Fit</button>
-            </div>
-
-            <button type="button" className="v2-ai-trigger-btn" onClick={() => selectWorkspace('ai')}>⚡ AI Assistant</button>
-            <button type="button" className="v2-download-btn" onClick={download} disabled={paying}>
-              {isCurrentStatePaid ? (
-                <>Download PDF 📥</>
-              ) : (
-                <>Download PDF 📥 <span className="v2-price-tag">₹30</span></>
-              )}
-            </button>
           </div>
         </header>
 
