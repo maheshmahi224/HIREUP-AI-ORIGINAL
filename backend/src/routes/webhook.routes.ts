@@ -29,8 +29,9 @@ router.post(
     });
   },
   async (req: Request, res: Response) => {
-    const secret = env.RAZORPAY_WEBHOOK_SECRET || 'hireupai_webhook_secret_2024';
+    const secret = env.RAZORPAY_WEBHOOK_SECRET;
 
+    if (!secret) { res.status(503).json({ error: 'Webhook is not configured' }); return; }
     const receivedSignature = (req.headers['x-razorpay-signature'] as string) || '';
     const rawBody = (req as Request & { rawBody: string }).rawBody || '';
 

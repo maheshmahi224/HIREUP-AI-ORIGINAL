@@ -10,11 +10,6 @@ export async function database() {
   await ensureIndexes(db); return db;
 }
 async function ensureIndexes(database: Db) {
-  try {
-    await database.collection('resumeVersions').deleteMany({ contentHash: { $exists: false } });
-    await database.collection('resumeVersions').deleteMany({ contentHash: null });
-  } catch {}
-
   await Promise.all([
     database.collection('users').createIndex({ email: 1 }, { unique: true }),
     database.collection('profiles').createIndex({ userId: 1 }, { unique: true }),

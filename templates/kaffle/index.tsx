@@ -85,7 +85,7 @@ export function KaffleTemplate({ data, customization: c }: TemplateProps) {
             textTransform: 'uppercase',
           }}
         >
-          {info.fullName || info.name || 'Sunkoju Maheshwara Chary'}
+          {info.fullName || info.name || 'Your name'}
         </h1>
 
         {(info.headline || info.jobTitle) && (

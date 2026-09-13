@@ -30,7 +30,7 @@ router.post('/forgot-password/request-otp', asyncRoute(async (req, res) => {
 router.post('/forgot-password/reset-password', asyncRoute(async (req, res) => {
   const { email: address, code: inputCode, newPassword } = req.body;
   if (!address || !inputCode || !newPassword) return fail(res, 400, 'FIELDS_REQUIRED', 'Email, OTP code, and new password are required');
-  if (newPassword.length < 6) return fail(res, 400, 'WEAK_PASSWORD', 'Password must be at least 6 characters');
+  if (!otpVerifySchema.safeParse({ email: address, code: inputCode }).success || !registerSchema.shape.password.safeParse(newPassword).success) return fail(res, 400, 'INVALID_RESET', 'Enter a valid email, 6-digit code, and password of 12–128 characters.');
 
   const db = await database();
   const otp = await db.collection('otpSessions').findOne({ email: address.toLowerCase().trim(), usedAt: { $exists: false }, expiresAt: { $gt: new Date() } }, { sort: { createdAt: -1 } });

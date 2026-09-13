@@ -89,7 +89,7 @@ export function Support() {
         {
           id: (Date.now() + 1).toString(),
           sender: 'ai',
-          text: 'I had trouble connecting to support servers, but I have logged a support ticket for our Admin team to inspect.',
+          text: 'I couldn’t connect to support. Your message was not submitted. Please try again, or use the My Support Tickets tab.',
           time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
@@ -258,7 +258,7 @@ export function Support() {
               <h3>My Submitted Tickets</h3>
               {ticketsQuery.isLoading ? (
                 <p>Loading your tickets...</p>
-              ) : !ticketsQuery.data?.tickets?.length ? (
+              ) : ticketsQuery.isError ? <p role="alert">Could not load tickets. <button className="text-button" onClick={() => ticketsQuery.refetch()}>Try again</button></p> : !ticketsQuery.data?.tickets?.length ? (
                 <p className="v2-empty-tickets">No support tickets submitted yet.</p>
               ) : (
                 <div className="v2-tickets-grid">

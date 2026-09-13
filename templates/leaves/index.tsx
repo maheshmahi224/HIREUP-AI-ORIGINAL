@@ -79,7 +79,7 @@ export function LeavesTemplate({ data, customization: c }: TemplateProps) {
         <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 }}>
           <div>
             <h1 style={{ margin: 0, fontSize: `${(baseFontSize * 2).toFixed(1)}pt`, fontWeight: 800, color: accent }}>
-              {info.fullName || info.name || 'Catherine Bale'}
+              {info.fullName || info.name || 'Your name'}
             </h1>
             {(info.headline || info.jobTitle) && (
               <div style={{ fontSize: `${(baseFontSize * 1.15).toFixed(1)}pt`, fontWeight: 500, color: '#475569', marginTop: 2 }}>

@@ -54,7 +54,7 @@ export function SageLineTemplate({ data, customization: c }: TemplateProps) {
       {/* Header */}
       <header style={{ textAlign: 'left', marginBottom: 12 }}>
         <h1 style={{ margin: 0, fontSize: `${(baseFontSize * 2).toFixed(1)}pt`, fontWeight: 800, color: accent }}>
-          {info.fullName || info.name || 'Hamza Qureshi'}
+          {info.fullName || info.name || 'Your name'}
           {(info.headline || info.jobTitle) && (
             <span style={{ fontSize: `${(baseFontSize * 1.1).toFixed(1)}pt`, fontWeight: 500, color: '#475569', marginLeft: 10 }}>
               {info.headline || info.jobTitle}

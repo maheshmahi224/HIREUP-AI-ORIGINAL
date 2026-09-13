@@ -67,7 +67,7 @@ export function SlateRibbonTemplate({ data, customization: c }: TemplateProps) {
             color: '#0F172A',
           }}
         >
-          {info.fullName || info.name || 'Anna Field'}
+          {info.fullName || info.name || 'Your name'}
         </h1>
 
         {(info.headline || info.jobTitle) && (

@@ -44,13 +44,12 @@ export function BrandLogo({ size = 'md', showText = true, to = '/', className = 
           height: imgSize,
           objectFit: 'contain',
           borderRadius: '8px',
-          filter: 'drop-shadow(0 2px 8px rgba(255, 45, 85, 0.25))',
           transition: 'transform 0.2s ease',
         }}
       />
       {showText && (
         <span style={{ fontSize: fontSizes[size], letterSpacing: '-0.03em', color: '#0F172A' }}>
-          hireup<span style={{ color: '#FF2D55' }}>.ai</span>
+          hireup<span style={{ color: 'var(--color-primary)' }}>.ai</span>
         </span>
       )}
     </div>

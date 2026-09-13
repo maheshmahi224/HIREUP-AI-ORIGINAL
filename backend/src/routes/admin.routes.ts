@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { database } from '../db/mongo.js';
-import { adminOnly, authenticate } from '../middleware/auth.js';
+import { adminOnly, authenticate, csrf } from '../middleware/auth.js';
 import { sendTicketResolvedEmail } from '../services/email.js';
 import { asyncRoute, ok } from '../utils/http.js';
 
 const router = Router();
-router.use(authenticate, adminOnly);
+router.use(authenticate, adminOnly, csrf);
 
 router.get('/metrics', asyncRoute(async (_req, res) => {
   const db = await database();

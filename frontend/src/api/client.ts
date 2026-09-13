@@ -6,6 +6,10 @@ export const setCsrf = (token: string) => {
 };
 export const getCsrf = () => csrf;
 
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); this.name = 'ApiError'; }
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${apiBase}${path}`, {
     ...init,
@@ -22,7 +26,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const body = (await response.json().catch(() => null)) as { data?: T; error?: { message: string } } | null;
 
   if (!response.ok) {
-    throw new Error(body?.error?.message ?? 'Request failed');
+    throw new ApiError(body?.error?.message ?? 'Something went wrong. Please try again.', response.status);
   }
 
   return body?.data as T;

@@ -1,0 +1,11 @@
+# Student landing imagery
+
+Created using the built-in image generation tool. Both images are 1536 × 1024 PNGs with verified alpha transparency. People are AI-generated, not customer endorsements.
+
+## indian-students-resume.png
+
+Use case: photorealistic-natural. Asset type: HD transparent website hero cutout for an Indian student AI resume builder. Create a premium photorealistic editorial photograph of three Indian university students, clearly adults aged 20-24, a woman in a sage green casual shirt seated using an unbranded silver laptop, a male classmate in cream overshirt and a female classmate in muted terracotta leaning beside her, naturally collaborating on a resume. Authentic Indian features with varied brown skin tones, natural expressions, realistic hands, hair and fabric texture. Tight unified composition, waist-up seated group with laptop and a small light wood desk surface fully within frame, all heads and elbows uncut, ample transparent edge clearance. Soft daylight, warm cream and forest green wardrobe palette. Genuinely transparent background with alpha channel, isolated people laptop and desk only; no room, no white backdrop, no checkerboard baked in, no typography, no logos, no watermark. High definition, crisp fine hair edges, landscape 3:2 composition. Intended to blend directly over a pale sage website hero background.
+
+## indian-students-campus.png
+
+Use case: photorealistic-natural. Asset type: HD transparent cutout for Indian college career website. Primary request: two Indian university students clearly adults age 21-24 sitting together on a simple campus bench, reviewing a resume on an unbranded laptop and taking notes in a notebook. One male student in muted forest green casual shirt and jeans, one female student in cream kurta and blue jeans, book-filled backpack beside bench. Full figures and bench entirely visible, natural candid concentration and friendly expressions, realistic brown skin, hands, hair, fabric. Premium editorial photography with soft warm daylight. Isolated figures bench laptop notebook backpack on genuinely transparent background with alpha; no surrounding campus, no opaque background, no baked checkerboard, no logos, no text or watermark. High definition landscape 3:2 composition with clean cutout edges and breathing room on all sides. Blend with cream and sage website backgrounds.

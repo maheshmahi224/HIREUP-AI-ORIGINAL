@@ -57,7 +57,7 @@ export function SteadyFormTemplate({ data, customization: c }: TemplateProps) {
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
         <div>
           <h1 style={{ margin: 0, fontSize: `${(baseFontSize * 2).toFixed(1)}pt`, fontWeight: 800, color: '#0F172A' }}>
-            {info.fullName || info.name || 'Rohan K. Patel'}
+            {info.fullName || info.name || 'Your name'}
             {(info.headline || info.jobTitle) && (
               <span style={{ fontSize: `${(baseFontSize * 1.1).toFixed(1)}pt`, fontWeight: 500, color: '#64748B', marginLeft: 10 }}>
                 {info.headline || info.jobTitle}

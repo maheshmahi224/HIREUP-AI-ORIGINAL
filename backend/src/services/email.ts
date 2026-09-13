@@ -8,11 +8,7 @@ interface SendMailParams {
 }
 
 async function sendMail({ to, subject, html, text }: SendMailParams) {
-  console.log(`\n======================================================`);
-  console.log(`📧 [EMAIL OUTBOX] To: ${to}`);
-  console.log(`📧 [EMAIL OUTBOX] Subject: ${subject}`);
-  console.log(`📧 [EMAIL OUTBOX] Body: ${text}`);
-  console.log(`======================================================\n`);
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) throw new Error('Email delivery is not configured.');
 
   if (env.RESEND_API_KEY && env.EMAIL_FROM) {
     try {
@@ -32,17 +28,16 @@ async function sendMail({ to, subject, html, text }: SendMailParams) {
       });
 
       if (!response.ok) {
-        const errorText = await response.text();
-        console.error('[Email Service] Resend API error:', errorText);
+        throw new Error('Email delivery failed. Please try again later.');
       }
     } catch (err) {
-      console.error('[Email Service] Failed to send email via Resend:', err);
+      throw new Error('Email delivery failed. Please try again later.');
     }
   }
 }
 
 export async function sendOtpEmail(email: string, code: string) {
-  const subject = `🔑 Your HireUp AI Verification Code: ${code}`;
+  const subject = 'Your HireUp AI verification code';
   const text = `Your HireUp AI verification code is ${code}. It expires in 10 minutes.`;
   const html = `
     <div style="font-family: Arial, sans-serif; padding: 24px; background-color: #FAFAFA; border-radius: 12px;">

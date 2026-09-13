@@ -1,203 +1,56 @@
-import React, { useEffect, useState } from 'react';
-import { Link, Navigate, useNavigate, useLocation } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, setCsrf, type Session } from '../api/client.js';
+import { api, ApiError, setCsrf, type Session } from '../api/client.js';
 import { BrandLogo } from './BrandLogo.js';
+import { Icon, type IconName } from './Icon.js';
 
+const navigation: Array<{ to: string; label: string; icon: IconName }> = [
+  { to: '/dashboard', label: 'Overview', icon: 'home' },
+  { to: '/resumes', label: 'My resumes', icon: 'file' },
+  { to: '/templates', label: 'Templates', icon: 'grid' },
+  { to: '/ai', label: 'AI resume builder', icon: 'sparkles' },
+  { to: '/profile', label: 'Career profile', icon: 'user' },
+];
 export function Shell({ children, fullBleed = false }: { children: React.ReactNode; fullBleed?: boolean }) {
-  const nav = useNavigate();
   const location = useLocation();
-  const queryClient = useQueryClient();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  // Close drawer on Escape key
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileMenuOpen(false); };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
-
-  // Prevent background scroll when drawer open
-  useEffect(() => {
-    document.body.style.overflow = mobileMenuOpen ? 'hidden' : '';
-    return () => { document.body.style.overflow = ''; };
-  }, [mobileMenuOpen]);
-
-  const session = useQuery({
-    queryKey: ['session'],
-    queryFn: () => api<Session>('/auth/session'),
-    retry: false,
-  });
-
-  useEffect(() => {
-    if (session.data?.csrfToken) {
-      setCsrf(session.data.csrfToken);
-    }
-  }, [session.data]);
-
-  if (session.isLoading) {
-    return (
-      <div style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', color: 'var(--color-text-secondary)', background: '#F8FAFC' }}>
-        <div style={{ textAlign: 'center' }}>
-          <BrandLogo size="lg" showText={false} />
-          <p style={{ marginTop: '14px', fontSize: '13px', fontWeight: 600, color: '#64748B' }}>Loading your workspace…</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!session.data) {
-    return <Navigate to="/login" replace />;
-  }
-
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [logoutError, setLogoutError] = useState('');
+  const session = useQuery({ queryKey: ['session'], queryFn: async () => {
+    const result = await api<Session>('/auth/session');
+    setCsrf(result.csrfToken);
+    return result;
+  }, retry: false, staleTime: 60_000 });
+  useEffect(() => { dialog.current?.close(); }, [location.pathname]);
   const logout = async () => {
-    await api('/auth/logout', { method: 'POST' });
-    setCsrf('');
-    queryClient.clear();
-    nav('/');
+    try { await api('/auth/logout', { method: 'POST' }); setCsrf(''); client.clear(); navigate('/'); }
+    catch (error) { setLogoutError(error instanceof Error ? error.message : 'Could not sign out. Please try again.'); }
   };
-
-  const isCurrent = (path: string) => (location.pathname === path ? 'active' : '');
-
-  if (fullBleed) {
-    return <>{children}</>;
-  }
-
-  return (
-    <div className="shell">
-      {/* Mobile Top App Bar */}
-      <div className="mobile-top-bar">
-        <BrandLogo to="/dashboard" size="sm" />
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <span className="avatar" style={{ width: '32px', height: '32px', fontSize: '13px' }}>
-            {session.data.user.name[0]?.toUpperCase() || 'U'}
-          </span>
-          <button
-            type="button"
-            className="mobile-hamburger-btn"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            aria-label="Toggle Navigation Menu"
-          >
-            {mobileMenuOpen ? '✕' : '☰'}
-          </button>
-        </div>
+  if (session.isPending) return <div className="app-loading" role="status"><BrandLogo /><span>Opening your workspace…</span></div>;
+  if (session.error instanceof ApiError && session.error.status === 401) return <Navigate to="/login" state={{ from: location.pathname + location.search }} replace />;
+  if (!session.data) return <div className="app-loading"><BrandLogo /><h1>We couldn’t open your workspace</h1><p>Check your connection and try again.</p><button className="button" onClick={() => session.refetch()}>Try again</button><Link to="/login">Back to sign in</Link></div>;
+  if (fullBleed) return <>{children}</>;
+  const user = session.data.user;
+  const title = navigation.find(item => item.to === location.pathname)?.label || (location.pathname === '/builder' ? 'Create a resume' : 'Help & support');
+  const navLinks = <>{navigation.map(item => <NavLink key={item.to} to={item.to}><Icon name={item.icon} /><span>{item.label}</span>{item.to === '/ai' && <small>AI</small>}</NavLink>)}</>;
+  return <div className="app-shell">
+    <a className="skip-link" href="#workspace-main">Skip to content</a>
+    <aside className="app-sidebar">
+      <BrandLogo to="/dashboard" />
+      <Link to="/builder" className="button sidebar-create"><Icon name="plus" /> Create a resume</Link>
+      <span className="nav-caption">WORKSPACE</span><nav aria-label="Main navigation">{navLinks}</nav>
+      <div className="sidebar-bottom"><div className="sidebar-note"><Icon name="sparkles" /><strong>Your next chapter starts here.</strong><p>Build and preview for free. Export your finished version for ₹30.</p></div>
+        <NavLink className="support-link" to="/support"><Icon name="help" /> Help & support</NavLink>
+        <div className="sidebar-user"><span className="user-avatar">{user.name[0]?.toUpperCase() || 'U'}</span><div><strong>{user.name}</strong><small>Personal workspace</small></div><button className="icon-button" title="Sign out" aria-label="Sign out" onClick={logout}><Icon name="logout" /></button></div>
+        {logoutError && <p role="alert" className="error-text">{logoutError}</p>}
       </div>
-
-      {/* Slide-Out Drawer Menu for Mobile */}
-      {mobileMenuOpen && (
-        <div
-          className="mobile-drawer-backdrop"
-          onClick={() => setMobileMenuOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Navigation Menu"
-        >
-          <div className="mobile-drawer-card" onClick={(e) => e.stopPropagation()}>
-            <div className="mobile-drawer-header">
-              <div>
-                <strong style={{ fontSize: '15px', color: '#0F172A' }}>{session.data.user.name}</strong>
-                <p style={{ margin: 0, fontSize: '12px', color: '#64748B' }}>{session.data.user.email}</p>
-              </div>
-              <button type="button" className="mobile-close-btn" onClick={() => setMobileMenuOpen(false)}>✕</button>
-            </div>
-            <nav className="mobile-drawer-nav">
-              <Link className={isCurrent('/dashboard')} to="/dashboard" onClick={() => setMobileMenuOpen(false)}>
-                📊 Overview
-              </Link>
-              <Link className={isCurrent('/ai')} to="/ai" onClick={() => setMobileMenuOpen(false)}>
-                ⚡ Build with AI
-              </Link>
-              <Link className={isCurrent('/builder')} to="/builder" onClick={() => setMobileMenuOpen(false)}>
-                ✏️ Build manually
-              </Link>
-              <Link className={isCurrent('/resumes')} to="/resumes" onClick={() => setMobileMenuOpen(false)}>
-                📄 My Resumes
-              </Link>
-              <Link className={isCurrent('/profile')} to="/profile" onClick={() => setMobileMenuOpen(false)}>
-                👤 Master Profile
-              </Link>
-              <Link className={isCurrent('/support')} to="/support" onClick={() => setMobileMenuOpen(false)}>
-                💬 Support & Help
-              </Link>
-            </nav>
-            <button
-              type="button"
-              className="text-button"
-              style={{ color: '#EF4444', width: '100%', textAlign: 'left', marginTop: '20px', fontWeight: 700, padding: '10px 14px' }}
-              onClick={logout}
-            >
-              🚪 Log out
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Desktop Sidebar */}
-      <aside className="desktop-sidebar">
-        <div style={{ marginBottom: '24px', paddingLeft: '8px' }}>
-          <BrandLogo to="/dashboard" size="md" />
-        </div>
-
-        <nav>
-          <Link className={isCurrent('/dashboard')} to="/dashboard">
-            Overview
-          </Link>
-          <Link className={isCurrent('/ai')} to="/ai">
-            Build with AI
-          </Link>
-          <Link className={isCurrent('/builder')} to="/builder">
-            Build manually
-          </Link>
-          <Link className={isCurrent('/resumes')} to="/resumes">
-            My resumes
-          </Link>
-          <Link className={isCurrent('/profile')} to="/profile">
-            Master profile
-          </Link>
-          <Link className={isCurrent('/support')} to="/support">
-            Support & Help 💬
-          </Link>
-        </nav>
-
-        <div style={{ marginTop: 'auto' }}>
-          <button className="text-button" style={{ color: 'var(--color-danger)', width: '100%', textAlign: 'left' }} onClick={logout}>
-            Log out
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Workspace View */}
-      <section className="workspace">
-        <header className="desktop-header">
-          <div>
-            <span style={{ fontSize: '12px', color: 'var(--color-text-muted)' }}>Authenticated Workspace</span>
-            <h3 style={{ margin: 0, fontSize: '15px' }}>{session.data.user.name}</h3>
-          </div>
-          <span className="avatar">{session.data.user.name[0]?.toUpperCase() || 'U'}</span>
-        </header>
-
-        <main style={{ flex: 1 }}>{children}</main>
-      </section>
-
-      {/* Mobile Bottom Navigation Bar */}
-      <nav className="mobile-bottom-tab-bar">
-        <Link className={`tab-item ${isCurrent('/dashboard')}`} to="/dashboard">
-          <span className="tab-icon">📊</span>
-          <span className="tab-label">Home</span>
-        </Link>
-        <Link className={`tab-item ${isCurrent('/ai')}`} to="/ai">
-          <span className="tab-icon">⚡</span>
-          <span className="tab-label">Build AI</span>
-        </Link>
-        <Link className={`tab-item ${isCurrent('/resumes')}`} to="/resumes">
-          <span className="tab-icon">📄</span>
-          <span className="tab-label">Resumes</span>
-        </Link>
-        <Link className={`tab-item ${isCurrent('/support')}`} to="/support">
-          <span className="tab-icon">💬</span>
-          <span className="tab-label">Support</span>
-        </Link>
-      </nav>
+    </aside>
+    <div className="app-workspace"><header className="app-topbar"><div className="desktop-breadcrumb">Workspace <span>/</span> <strong>{title}</strong></div><div className="mobile-brand"><BrandLogo to="/dashboard" size="sm" /></div><div className="topbar-actions"><span className="workspace-status"><i /> Your career, in progress</span><Link className="icon-button" to="/support" aria-label="Help and support"><Icon name="help" /></Link><Link className="user-avatar" to="/profile" aria-label="Your career profile">{user.name[0]?.toUpperCase() || 'U'}</Link><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => dialog.current?.showModal()}><Icon name="menu" /></button></div></header>
+      <main id="workspace-main" className="app-main">{children}</main>
     </div>
-  );
+    <nav className="app-bottom-nav" aria-label="Mobile navigation">{[navigation[0], navigation[1], { to: '/builder', label: 'Create', icon: 'plus' as const }, navigation[4]].map(item => <NavLink to={item.to} key={item.to}><Icon name={item.icon} /><span>{item.label}</span></NavLink>)}</nav>
+    <dialog ref={dialog} className="navigation-dialog" onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}><div className="section-heading"><BrandLogo to="/dashboard" /><button className="icon-button" aria-label="Close navigation" onClick={() => dialog.current?.close()}><Icon name="close" /></button></div><nav aria-label="More navigation">{navLinks}<NavLink to="/support"><Icon name="help" /> Help & support</NavLink></nav><button className="button secondary" onClick={logout}>Sign out</button>{logoutError && <p role="alert">{logoutError}</p>}</dialog>
+  </div>;
 }

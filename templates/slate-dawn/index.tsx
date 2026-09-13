@@ -54,7 +54,7 @@ export function SlateDawnTemplate({ data, customization: c }: TemplateProps) {
       {/* Header Banner */}
       <header style={{ marginBottom: 14, background: '#F8FAFC', padding: '12px 16px', borderRadius: 8, borderLeft: '4px solid #1E293B' }}>
         <h1 style={{ margin: 0, fontSize: `${(baseFontSize * 1.9).toFixed(1)}pt`, fontWeight: 800, color: '#0F172A' }}>
-          {info.fullName || info.name || 'Giulia Rinaldi'}
+          {info.fullName || info.name || 'Your name'}
         </h1>
         {(info.headline || info.jobTitle) && (
           <div style={{ fontSize: `${(baseFontSize * 1.1).toFixed(1)}pt`, color: '#475569', fontWeight: 600, marginTop: 2 }}>

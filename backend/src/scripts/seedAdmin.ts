@@ -6,8 +6,9 @@ async function seedAdminUser() {
   console.log('🔑 Setting up Admin User in MongoDB...');
 
   const db = await database();
-  const email = 'maheshmahi.ai224@gmail.com';
-  const passwordRaw = 'Mahesh@1234$';
+  const email = process.env.ADMIN_SEED_EMAIL?.trim().toLowerCase();
+  const passwordRaw = process.env.ADMIN_SEED_PASSWORD;
+  if (!email || !passwordRaw || passwordRaw.length < 12) throw new Error('Set ADMIN_SEED_EMAIL and ADMIN_SEED_PASSWORD (at least 12 characters).');
   const passwordHash = await bcrypt.hash(passwordRaw, 12);
   const now = new Date();
 
@@ -27,7 +28,7 @@ async function seedAdminUser() {
     console.log(`✅ Admin User updated successfully: ${email} (Role: admin)`);
   } else {
     const result = await db.collection<User>('users').insertOne({
-      name: 'Admin Mahesh',
+      name: 'Administrator',
       email,
       passwordHash,
       role: 'admin',
@@ -38,7 +39,7 @@ async function seedAdminUser() {
 
     await db.collection('profiles').insertOne({
       userId: result.insertedId,
-      personal: { name: 'Admin Mahesh', email },
+      personal: { name: 'Administrator', email },
       sections: {},
       createdAt: now,
       updatedAt: now,

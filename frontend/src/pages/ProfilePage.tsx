@@ -24,7 +24,6 @@ export function ProfilePage() {
   });
 
   const [skills, setSkills] = useState<string>('');
-  const [summary, setSummary] = useState<string>('');
 
   useEffect(() => {
     if (profileQuery.data?.profile) {
@@ -51,6 +50,7 @@ export function ProfilePage() {
         body: JSON.stringify({
           personal,
           sections: {
+            ...profileQuery.data?.profile?.sections,
             skills: skills
               .split(',')
               .map((s) => s.trim())
@@ -78,7 +78,7 @@ export function ProfilePage() {
           <button
             className="button"
             onClick={() => saveMutation.mutate()}
-            disabled={saveMutation.isPending}
+            disabled={saveMutation.isPending || profileQuery.isPending || profileQuery.isError}
           >
             {saveMutation.isPending ? 'Saving…' : 'Save Master Profile'}
           </button>
@@ -87,13 +87,13 @@ export function ProfilePage() {
         {saveStatus === 'saved' && <div className="alert alert-success">Master Profile saved successfully!</div>}
         {saveStatus === 'error' && <div className="alert alert-danger">Failed to save profile. Please try again.</div>}
 
-        {profileQuery.isLoading ? (
+        {profileQuery.isError ? <div className="alert alert-danger" role="alert">Could not load your profile. <button className="text-button" onClick={() => profileQuery.refetch()}>Try again</button></div> : profileQuery.isLoading ? (
           <p>Loading profile…</p>
         ) : (
           <div style={{ display: 'grid', gap: '24px' }}>
             <div className="card">
               <h3 style={{ margin: '0 0 16px', fontSize: '18px' }}>Personal & Contact Details</h3>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+              <div className="form-grid">
                 <div>
                   <label>Full Name</label>
                   <input

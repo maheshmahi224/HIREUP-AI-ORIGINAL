@@ -2,49 +2,15 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, csrf } from '../middleware/auth.js';
 import { asyncRoute, fail, getValidated, ok, validate } from '../utils/http.js';
-import { env } from '../config/env.js';
+import { groqChat } from '../services/groq.js';
 
 const router = Router();
 router.use(authenticate);
 
 // ─── HireUp AI client (OpenAI-compat) ──────────────────────────────────────
-async function aiChat(messages: Array<{ role: string; content: string }>, temperature = 0.3): Promise<string> {
-  const key = env.GROQ_API_KEY;
-  if (!key) throw new Error('AI_API_KEY not configured');
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 28000);
-
-  try {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile',
-        messages,
-        temperature,
-        max_tokens: 4096,
-      }),
-    });
-    clearTimeout(timer);
-
-    if (!res.ok) {
-      const txt = await res.text();
-      throw new Error(`AI API error ${res.status}: ${txt}`);
-    }
-
-    const data = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
-    const text = data.choices?.[0]?.message?.content;
-    if (!text) throw new Error('AI returned empty response');
-    return text.trim();
-  } catch (err) {
-    clearTimeout(timer);
-    throw err;
-  }
+async function aiChat(messages: Array<{ role: string; content: string }>, temperature = 0.2): Promise<string> {
+  const json = messages.some(m => m.role === 'system' && m.content.includes('valid JSON'));
+  return groqChat(messages, { temperature, json, maxTokens: json ? 8192 : 2048 });
 }
 
 // ─── 1. Generate / Improve Summary ───────────────────────────────────────────
@@ -60,25 +26,12 @@ router.post('/generate-summary', csrf, validate(summarySchema), asyncRoute(async
   const skills = (resumeData.skills as string[]) || [];
   const education = (resumeData.education as any[]) || [];
 
-  const context = [
-    personal.name ? `Name: ${personal.name}` : '',
-    jobTitle ? `Target Role: ${jobTitle}` : '',
-    experience.length ? `Experience: ${experience.map(e => `${e.role || e.title} at ${e.company}`).join(', ')}` : '',
-    education.length ? `Education: ${education.map(e => `${e.degree} from ${e.institution}`).join(', ')}` : '',
-    skills.length ? `Skills: ${skills.slice(0, 20).join(', ')}` : '',
-  ].filter(Boolean).join('\n');
+  const context = JSON.stringify({ targetRole: jobTitle || '', resume: resumeData });
 
   const result = await aiChat([
     {
       role: 'system',
-      content: `You are an expert resume writer. Write a compelling, ATS-optimized professional summary in 2-4 sentences.
-Rules:
-- Write in third person (e.g., "Experienced developer..." not "I am...")
-- Be specific — mention key technologies, years of experience, and career goals
-- Do NOT fabricate details not in the provided data
-- Return ONLY the summary text, no labels or explanations
-- Optimize for ATS keyword density
-- For Indian tech context, highlight full-stack, AI/ML, or relevant skills`,
+      content: `Write a professional resume summary in 2-3 sentences, 45-75 words. Use an implied first-person resume voice without I, my, third-person pronouns, or the candidate name. Lead with the candidate's supplied area of study or professional focus. Select two or three concrete, relevant skills or contributions from the supplied education, projects, internships or employment. A target role is an aspiration, not an existing qualification. State years of experience only when explicitly supplied. For freshers, foreground education and projects without implying professional experience. Do not force tech terminology onto non-technical applicants. Avoid cliches and keyword stuffing. If source details are sparse, write a shorter factual summary instead of padding. Return ONLY plain summary text, no heading, markdown or explanation.`,
     },
     {
       role: 'user',
@@ -117,7 +70,7 @@ Analyze the text and return a JSON response with this exact structure:
   "corrected": "full corrected version of the text",
   "tips": ["specific tip 1", "specific tip 2"]
 }
-Return ONLY valid JSON, no markdown.`,
+Preserve meaning, facts, names, technical terms and bullet order. Each original must be an exact substring of the source. Correct actual errors; do not manufacture issues. Keep consistent British or American English according to the source. Never interpret score as hiring probability: score is editorial quality, 100 minus 10 per error and 3 per warning (minimum 0). No issues means score 100 and unchanged corrected text. Tips should be specific, at most three. Return ONLY valid JSON, no markdown.`,
     },
     {
       role: 'user',
@@ -130,10 +83,13 @@ Return ONLY valid JSON, no markdown.`,
     const cleaned = result.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
     parsed = JSON.parse(cleaned);
   } catch {
-    parsed = { score: 80, issues: [], corrected: text, tips: ['Unable to parse detailed results. Text looks generally acceptable.'] };
+    return fail(res, 422, 'GRAMMAR_PARSE_ERROR', 'The grammar result could not be read. Please try again.');
   }
 
-  return ok(res, parsed);
+  const checked = z.object({ score: z.number().int().min(0).max(100), issues: z.array(z.object({ type: z.enum(['grammar', 'spelling', 'style', 'clarity', 'ats']), severity: z.enum(['error', 'warning', 'suggestion']), original: z.string().min(1), suggestion: z.string(), explanation: z.string() })), corrected: z.string(), tips: z.array(z.string()) }).safeParse(parsed);
+  if (!checked.success || checked.data.issues.some(issue => !text.includes(issue.original))) return fail(res, 422, 'GRAMMAR_INVALID', 'The grammar result was incomplete. Please try again.');
+  checked.data.score = Math.max(0, 100 - checked.data.issues.reduce((deduction, issue) => deduction + (issue.severity === 'error' ? 10 : issue.severity === 'warning' ? 3 : 0), 0));
+  return ok(res, checked.data);
 }));
 
 // ─── 3. Translate Resume ─────────────────────────────────────────────────────
@@ -162,9 +118,9 @@ router.post('/translate', csrf, validate(translateSchema), asyncRoute(async (req
   const result = await aiChat([
     {
       role: 'system',
-      content: `You are a professional resume translator. Translate the provided JSON text fields to ${targetLanguage}.
+      content: `You are a professional resume translator. Translate the provided JSON text fields to the target language specified in the user data.
 Rules:
-- Keep ALL keys exactly the same
+- Preserve ALL keys, array lengths, array order and empty strings exactly. Never merge, omit, reorder or add entries.\n- Keep ALL keys exactly the same
 - Only translate text values, NOT dates, URLs, email addresses, phone numbers, or technical skill names
 - Keep proper nouns (company names, university names, product names) in original language unless they have a well-known translation
 - Maintain professional resume tone
@@ -172,7 +128,7 @@ Rules:
     },
     {
       role: 'user',
-      content: `Translate these resume text fields to ${targetLanguage}:\n\n${JSON.stringify(textToTranslate, null, 2)}`,
+      content: JSON.stringify({ targetLanguage, fields: textToTranslate }),
     },
   ], 0.2);
 
@@ -184,21 +140,35 @@ Rules:
     return fail(res, 422, 'TRANSLATION_PARSE_ERROR', 'Translation result could not be parsed. Please try again.');
   }
 
+  const translatedFields = z.object({
+    summary: z.string(),
+    experienceHighlights: z.array(z.string()).length(textToTranslate.experienceHighlights.length),
+    projectDescriptions: z.array(z.string()).length(textToTranslate.projectDescriptions.length),
+    educationFields: z.array(z.string()).length(textToTranslate.educationFields.length),
+  }).safeParse(translated);
+  if (!translatedFields.success) return fail(res, 422, 'TRANSLATION_INCOMPLETE', 'The translation was incomplete. Your resume has not been changed. Please try again.');
+  translated = translatedFields.data;
+
   // Rebuild resume with translated fields
   const translatedResume = {
     ...resumeData,
     summary: translated.summary || summary,
     experience: experience.map((exp, i) => ({
       ...exp,
-      highlights: (translated.experienceHighlights || []).slice(
-        experience.slice(0, i).reduce((sum: number, e: any) => sum + (e.highlights?.length || 0), 0),
-        experience.slice(0, i + 1).reduce((sum: number, e: any) => sum + (e.highlights?.length || 0), 0)
-      ) || exp.highlights,
+      highlights: translated.experienceHighlights.slice(
+        experience.slice(0, i).reduce((sum: number, e: any) => sum + (e.highlights || e.bullets || []).length, 0),
+        experience.slice(0, i + 1).reduce((sum: number, e: any) => sum + (e.highlights || e.bullets || []).length, 0)
+      ),
+      bullets: translated.experienceHighlights.slice(
+        experience.slice(0, i).reduce((sum: number, e: any) => sum + (e.highlights || e.bullets || []).length, 0),
+        experience.slice(0, i + 1).reduce((sum: number, e: any) => sum + (e.highlights || e.bullets || []).length, 0)
+      ),
     })),
     projects: projects.map((p, i) => ({
       ...p,
       description: (translated.projectDescriptions || [])[i] || p.description,
     })),
+    education: education.map((entry, i) => ({ ...entry, fieldOfStudy: translated.educationFields[i] || entry.fieldOfStudy })),
   };
 
   return ok(res, { translatedResume, targetLanguage });
@@ -220,13 +190,7 @@ router.post('/cover-letter', csrf, validate(coverLetterSchema), asyncRoute(async
   const skills = (resumeData.skills as string[]) || [];
   const projects = (resumeData.projects as any[]) || [];
 
-  const candidateContext = [
-    `Name: ${personal.name || 'Candidate'}`,
-    experience.length ? `Most Recent Role: ${experience[0]?.role || experience[0]?.title} at ${experience[0]?.company}` : '',
-    experience.length > 1 ? `Previous: ${experience[1]?.role || experience[1]?.title} at ${experience[1]?.company}` : '',
-    projects.length ? `Key Projects: ${projects.slice(0, 2).map(p => p.name).join(', ')}` : '',
-    skills.length ? `Top Skills: ${skills.slice(0, 12).join(', ')}` : '',
-  ].filter(Boolean).join('\n');
+  const candidateContext = JSON.stringify(resumeData);
 
   const result = await aiChat([
     {
@@ -240,7 +204,8 @@ Rules:
 - Closing: Clear call to action
 - Do NOT use generic phrases like "I am writing to apply" or "To whom it may concern"
 - Reference specific details from the job description if provided
-- Keep it under 400 words
+- Keep it under 400 words; concise tone should be 150-220 words. Professional tone is clear and measured; enthusiastic tone is warm without exaggeration.\n- Match two or three actual candidate contributions to relevant requirements. Do not claim company research or familiarity beyond the supplied job description. If no achievements are supplied, discuss relevant coursework or projects without inventing results. Avoid placeholders, invented recipient names and contact details.
+- Do not invent achievements, qualifications, numbers, employers, or experiences. Use only supplied facts.
 - Format: Return ONLY the letter body text (no date, address blocks)`,
     },
     {

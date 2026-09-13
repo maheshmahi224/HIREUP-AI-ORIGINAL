@@ -1,6 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Route, Routes, Navigate } from 'react-router-dom';
+import { BrowserRouter, Route, Routes, Navigate, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { Landing } from './pages/Landing.js';
@@ -13,6 +13,7 @@ import { Editor } from './pages/Editor.js';
 import { Resumes } from './pages/Resumes.js';
 import { Support } from './pages/Support.js';
 import { ForgotPassword } from './pages/ForgotPassword.js';
+import { Templates } from './pages/Templates.js';
 
 import './styles.css';
 
@@ -25,6 +26,8 @@ const queryClient = new QueryClient({
   },
 });
 
+function EditorRoute() { const { id } = useParams(); return <Editor key={id} />; }
+
 function App() {
   return (
     <Routes>
@@ -35,8 +38,9 @@ function App() {
       <Route path="/dashboard" element={<Dashboard />} />
       <Route path="/builder" element={<Builder />} />
       <Route path="/ai" element={<AiBuilder />} />
-      <Route path="/editor/:id" element={<Editor />} />
+      <Route path="/editor/:id" element={<EditorRoute />} />
       <Route path="/resumes" element={<Resumes />} />
+      <Route path="/templates" element={<Templates />} />
       <Route path="/profile" element={<ProfilePage />} />
       <Route path="/support" element={<Support />} />
       <Route path="*" element={<Navigate to="/" replace />} />

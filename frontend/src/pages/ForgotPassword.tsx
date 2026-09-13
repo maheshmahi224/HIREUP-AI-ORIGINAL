@@ -91,8 +91,8 @@ export function ForgotPassword() {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = otpDigits.join('');
-    if (newPassword.length < 6) {
-      setError('Password must be at least 6 characters long');
+    if (newPassword.length < 12) {
+      setError('Password must be at least 12 characters long');
       return;
     }
     if (newPassword !== confirmPassword) {

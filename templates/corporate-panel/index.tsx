@@ -57,7 +57,7 @@ export function CorporatePanelTemplate({ data, customization: c }: TemplateProps
       {/* Header */}
       <header style={{ textAlign: 'center', marginBottom: 12 }}>
         <h1 style={{ margin: 0, fontSize: `${(baseFontSize * 2.1).toFixed(1)}pt`, fontWeight: 800, color: '#0F172A' }}>
-          {info.fullName || info.name || 'Ananya Rao'}
+          {info.fullName || info.name || 'Your name'}
         </h1>
         {(info.headline || info.jobTitle) && (
           <div style={{ fontSize: `${(baseFontSize * 1.15).toFixed(1)}pt`, fontStyle: 'italic', color: '#475569', marginTop: 2 }}>

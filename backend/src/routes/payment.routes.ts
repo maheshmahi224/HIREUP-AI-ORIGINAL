@@ -93,7 +93,7 @@ router.post(
       amount: order.amount,
       currency: order.currency,
       contentHash,
-      keyId: env.RAZORPAY_KEY_ID || 'rzp_test_SuBwQRESP6b8SB',
+      keyId: env.RAZORPAY_KEY_ID,
     });
   })
 );
@@ -120,8 +120,11 @@ router.post(
     if (!resume) return fail(res, 404, 'NOT_FOUND', 'Resume not found');
 
     // Find the order document to retrieve the bound contentHash
-    const orderDoc = await db.collection('paymentOrders').findOne({ orderId });
-    const contentHash = orderDoc?.contentHash || computeResumeContentHash(resume.templateId, resume.content);
+    const orderDoc = await db.collection('paymentOrders').findOne({ orderId, userId: req.auth!.user._id, resumeId });
+    if (!orderDoc?.contentHash || orderDoc.amount !== 3000 || orderDoc.currency !== 'INR') {
+      return fail(res, 400, 'ORDER_INVALID', 'This order does not match the resume and account.');
+    }
+    const contentHash = orderDoc.contentHash;
 
     const isValid = verifyRazorpaySignature(orderId, paymentId, signature);
     if (!isValid) {
@@ -141,7 +144,7 @@ router.post(
 
     // Update payment order status
     await db.collection('paymentOrders').updateOne(
-      { orderId },
+      { orderId, userId: req.auth!.user._id, resumeId },
       { $set: { status: 'verified', updatedAt: new Date() } }
     );
 

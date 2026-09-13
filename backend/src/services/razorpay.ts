@@ -9,9 +9,10 @@ export interface RazorpayOrderResponse {
 }
 
 export async function createRazorpayOrder(amountPaise: number = 3000): Promise<RazorpayOrderResponse> {
-  const keyId = env.RAZORPAY_KEY_ID || 'rzp_test_SuBwQRESP6b8SB';
-  const keySecret = env.RAZORPAY_KEY_SECRET || 'mDroYpB5BAjN2hJSM3LQTDi0';
+  const keyId = env.RAZORPAY_KEY_ID;
+  const keySecret = env.RAZORPAY_KEY_SECRET;
 
+  if (!keyId || !keySecret) throw new Error('Payments are not configured. Please contact support.');
   const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
   const res = await fetch('https://api.razorpay.com/v1/orders', {
     method: 'POST',
@@ -35,8 +36,11 @@ export async function createRazorpayOrder(amountPaise: number = 3000): Promise<R
 }
 
 export function verifyRazorpaySignature(orderId: string, paymentId: string, signature: string): boolean {
-  const keySecret = env.RAZORPAY_KEY_SECRET || 'mDroYpB5BAjN2hJSM3LQTDi0';
+  const keySecret = env.RAZORPAY_KEY_SECRET;
+  if (!keySecret) return false;
   const payload = `${orderId}|${paymentId}`;
   const expected = crypto.createHmac('sha256', keySecret).update(payload).digest('hex');
-  return expected === signature;
+  const expectedBytes = Buffer.from(expected, 'utf8');
+  const receivedBytes = Buffer.from(signature, 'utf8');
+  return expectedBytes.length === receivedBytes.length && crypto.timingSafeEqual(expectedBytes, receivedBytes);
 }

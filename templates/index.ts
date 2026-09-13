@@ -134,5 +134,17 @@ export function ResumeRenderer({ templateId, data, customization }: { templateId
   const custom = { ...defaultCustomization, ...customization, templateId: templateId || defaultCustomization.templateId };
   const matched = TEMPLATES_META.find(t => t.id === (templateId || 'kaffle')) || TEMPLATES_META[0];
   const Component = matched.component;
-  return React.createElement(Component, { data, customization: custom });
+  // Templates historically used both names. Keep the same text in both fields.
+  const normalized: ResumeData = {
+    ...data,
+    personal: data.personal || data.personalInfo,
+    personalInfo: data.personal || data.personalInfo,
+    experience: [...(data.experience || []), ...(data.internships || [])].map(entry => ({
+      ...entry, role: entry.role || entry.title, company: entry.company || entry.employer,
+      highlights: entry.highlights || entry.bullets || [],
+      bullets: entry.highlights || entry.bullets || [],
+    })),
+    education: (data.education || []).map(entry => ({ ...entry, institution: entry.institution || entry.school, school: entry.institution || entry.school })),
+  };
+  return React.createElement(Component, { data: normalized, customization: custom });
 }

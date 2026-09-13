@@ -1,11 +1,10 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, apiBase, type PaymentOrderInfo, type Resume } from '../api/client.js';
+import { api, ApiError, type PaymentOrderInfo, type Resume } from '../api/client.js';
 import { Shell } from '../components/Shell.js';
+import { ResumeReview } from '../components/ResumeReview.js';
 import { ResumeRenderer, TEMPLATES_META, defaultCustomization, type HireUpCustomization } from '../../../templates/index.js';
-import html2canvas from 'html2canvas';
-import { jsPDF } from 'jspdf';
 
 declare global {
   interface Window {
@@ -32,10 +31,10 @@ const sections: Array<{ key: SectionKey; label: string; icon: string; list?: boo
 ];
 
 const workspaceItems: Array<{ key: WorkspaceKey; label: string; icon: string }> = [
-  { key: 'overview', label: 'Overview', icon: '📊' },
-  { key: 'content', label: 'Content', icon: '📄' },
-  { key: 'customize', label: 'Customize', icon: '🎨' },
-  { key: 'ai', label: 'AI Tools', icon: '⚡' },
+  { key: 'content', label: 'Write', icon: '📄' },
+  { key: 'customize', label: 'Design', icon: '🎨' },
+  { key: 'ai', label: 'AI assistant', icon: '⚡' },
+  { key: 'overview', label: 'Review', icon: '📊' },
 ];
 
 const ids = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -236,6 +235,8 @@ const A4Preview = memo(function A4Preview({
 
 export function Editor() {
   const { id = '' } = useParams();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const resumeQuery = useQuery({ queryKey: ['resume', id], queryFn: () => api<{ resume: Resume }>(`/resumes/${id}`) });
 
@@ -263,6 +264,7 @@ export function Editor() {
   const [aiRunning, setAiRunning] = useState(false);
   const [aiResult, setAiResult] = useState<any>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [copyNotice, setCopyNotice] = useState('');
   const [aiJobTitle, setAiJobTitle] = useState('');
   const [aiCompany, setAiCompany] = useState('');
   const [aiJobDesc, setAiJobDesc] = useState('');
@@ -275,6 +277,37 @@ export function Editor() {
   const future = useRef<Resume[]>([]);
   const hydrated = useRef(false);
   const lastSavedSignature = useRef('');
+  const latestDraft = useRef<Resume | null>(null);
+  latestDraft.current = draft;
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const persistDraft = useCallback(() => {
+    const operation = saveQueue.current.catch(() => {}).then(async () => {
+      const current = latestDraft.current;
+      if (!current || signature(current) === lastSavedSignature.current) return;
+      if (!current.title.trim()) throw new Error('Give your resume a name before saving.');
+      setSaveState('saving');
+      await api('/resumes/' + current._id, { method: 'PATCH', body: JSON.stringify({ title: current.title, templateId: current.templateId, content: current.content }) });
+      lastSavedSignature.current = signature(current);
+      queryClient.setQueryData(['resume', current._id], { resume: current });
+      queryClient.invalidateQueries({ queryKey: ['resumes'] });
+      queryClient.invalidateQueries({ queryKey: ['entitlement', current._id] });
+      setSaveState(signature(latestDraft.current) === lastSavedSignature.current ? 'saved' : 'saving');
+    });
+    saveQueue.current = operation;
+    return operation.catch(error => { setSaveState('error'); throw error; });
+  }, [queryClient]);
+
+  useEffect(() => {
+    const tab = searchParams.get('tab');
+    if (workspaceItems.some(item => item.key === tab)) setWorkspace(tab as WorkspaceKey);
+  }, [searchParams, setWorkspace]);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (latestDraft.current && signature(latestDraft.current) !== lastSavedSignature.current) { event.preventDefault(); event.returnValue = ''; }
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
 
   useEffect(() => {
     if (resumeQuery.data?.resume && !hydrated.current) {
@@ -316,26 +349,10 @@ export function Editor() {
     }
 
     setSaveState('saving');
-    const timer = setTimeout(async () => {
-      try {
-        await api(`/resumes/${draft._id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({
-            title: draft.title,
-            templateId: draft.templateId,
-            content: draft.content,
-          }),
-        });
-        lastSavedSignature.current = activeSig;
-        queryClient.invalidateQueries({ queryKey: ['resumes'] });
-        setSaveState('saved');
-      } catch {
-        setSaveState('error');
-      }
-    }, 600);
+    const timer = setTimeout(() => { void persistDraft().catch(() => {}); }, 600);
 
     return () => clearTimeout(timer);
-  }, [draft, queryClient]);
+  }, [draft, persistDraft]);
 
   const update = (updater: (resume: Resume) => Resume) => {
     if (!draft) return;
@@ -376,8 +393,8 @@ export function Editor() {
   const handlePhotoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      alert('Photo must be smaller than 5MB');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 500 * 1024) {
+      setPaymentNotice({ type: 'error', title: 'Choose a smaller photo', message: 'Use a JPEG, PNG, or WebP image below 500 KB so your resume can save reliably.' });
       return;
     }
     const reader = new FileReader();
@@ -420,50 +437,12 @@ export function Editor() {
   };
 
   const exportPdf = async () => {
-    const paper = document.querySelector<HTMLElement>('.resume-paper');
-    if (!paper) {
-      window.print();
-      return;
-    }
-
-    const slot = document.querySelector<HTMLElement>('.v2-paper-slot');
-    const origWidth = slot?.style.width ?? '';
-    const origHeight = slot?.style.height ?? '';
-    const origTransform = paper.style.transform;
-
-    if (slot) {
-      slot.style.width = '794px';
-      slot.style.height = '1123px';
-    }
-    paper.style.transform = 'none';
-
-    try {
-      const canvas = await html2canvas(paper, {
-        scale: 2.5,
-        useCORS: true,
-        logging: false,
-        backgroundColor: '#ffffff',
-      });
-
-      const imgData = canvas.toDataURL('image/jpeg', 0.98);
-      const pdf = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4',
-      });
-
-      pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297);
-      pdf.save(`${draft?.title || 'Resume'}.pdf`);
-    } catch (err) {
-      console.error('HTML5 PDF export error, falling back to window.print():', err);
-      window.print();
-    } finally {
-      if (slot) {
-        slot.style.width = origWidth;
-        slot.style.height = origHeight;
-      }
-      paper.style.transform = origTransform;
-    }
+    await document.fonts.ready;
+    // Browser PDF export preserves text and allows natural page breaks.
+    const originalTitle = document.title;
+    document.title = draft?.title || 'Resume';
+    window.print();
+    document.title = originalTitle;
   };
 
   // Check server-side content fingerprint entitlement status
@@ -480,15 +459,23 @@ export function Editor() {
         return { isCurrentStatePaid: false };
       }
     },
-    enabled: Boolean(draft),
+    enabled: Boolean(draft) && saveState === 'saved',
+    staleTime: 30_000,
   });
 
   const isCurrentStatePaid = Boolean(entitlementQuery.data?.isCurrentStatePaid);
 
   const download = async () => {
-    if (!draft) return;
+    if (!draft || paying) return;
     setPaying(true);
     setPaymentNotice(null);
+    try {
+      await persistDraft();
+    } catch (error) {
+      setPaying(false);
+      setPaymentNotice({ type: 'error', title: 'Save before exporting', message: error instanceof Error ? error.message : 'Your latest changes could not be saved. Retry before downloading.' });
+      return;
+    }
 
     // 1. First attempt server-side download authorization
     try {
@@ -503,7 +490,11 @@ export function Editor() {
         return;
       }
     } catch (err: any) {
-      // If payment required or unauthorized, fall through to Razorpay checkout
+      if (!(err instanceof ApiError) || err.status !== 402) {
+        setPaying(false);
+        setPaymentNotice({ type: 'error', title: 'Could not check export access', message: err?.message || 'Please try again before starting a payment.' });
+        return;
+      }
     }
 
     // 2. Trigger Razorpay checkout for ₹30 if unpaid content state
@@ -524,8 +515,9 @@ export function Editor() {
         const script = document.createElement('script');
         script.src = 'https://checkout.razorpay.com/v1/checkout.js';
         document.body.appendChild(script);
-        await new Promise<void>((resolve) => {
+        await new Promise<void>((resolve, reject) => {
           script.onload = () => resolve();
+          script.onerror = () => { script.remove(); reject(new Error('Checkout could not load. Check your connection and try again.')); };
         });
       }
 
@@ -574,7 +566,7 @@ export function Editor() {
             });
           },
         },
-        theme: { color: '#FF2D55' },
+        theme: { color: '#23634e' },
       });
 
       rzp.open();
@@ -591,15 +583,9 @@ export function Editor() {
   if (!draft) {
     return (
       <Shell fullBleed>
-        <div className="editor-coffee-loading-container">
-          <div className="editor-coffee-card">
-            <div className="coffee-gif-wrapper">
-              <img src="/coffee-cup.gif" alt="Brewing resume editor" className="coffee-loading-gif" />
-              <div className="coffee-steam-glow" />
-            </div>
-            <h2 className="coffee-loading-title">Brewing Your Resume Editor</h2>
-            <p className="coffee-loading-subtitle">Piping hot templates, AI formatting & recruiter styling...</p>
-          </div>
+        <div className="app-loading">
+          <h2>{resumeQuery.isError ? 'We couldn’t open this resume' : 'Opening your resume…'}</h2>
+          {resumeQuery.isError && <><p role="alert">{resumeQuery.error.message}</p><button className="button" onClick={() => resumeQuery.refetch()}>Try again</button><Link to="/resumes">Back to my resumes</Link></>}
         </div>
       </Shell>
     );
@@ -698,7 +684,7 @@ export function Editor() {
     const opened = isSectionOpen(section.key);
     return (
       <div className="v2-section-card" key={section.key}>
-        <div className="v2-section-header" onClick={() => toggleSection(section.key)}>
+        <div className="v2-section-header" role="button" tabIndex={0} aria-expanded={opened} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSection(section.key); } }} onClick={() => toggleSection(section.key)}>
           <span className="v2-sec-icon">{section.icon}</span>
           <span className="v2-sec-title">{section.label}</span>
           {items.length > 0 && <span className="v2-sec-badge">{items.length}</span>}
@@ -737,7 +723,8 @@ export function Editor() {
 
   const renderOverview = () => (
     <div className="v2-workspace-scroll">
-      <div className="v2-overview-banner">
+      <ResumeReview data={data} />
+      <div className="v2-overview-banner" hidden>
         <span>Resume Completion Score</span>
         <strong className="v2-score-val">{completion}%</strong>
         <div className="v2-score-track">
@@ -755,7 +742,7 @@ export function Editor() {
         </div>
         <div className="v2-stat-card">
           <span>Sync Status</span>
-          <strong>{saveState === 'saved' ? 'Saved ✓' : 'Saving...'}</strong>
+          <strong>{saveState === 'error' ? 'Not saved' : saveState === 'saved' ? 'Saved ✓' : 'Saving…'}</strong>
         </div>
       </div>
       <div className="v2-overview-actions">
@@ -810,7 +797,7 @@ export function Editor() {
 
       {/* Professional Summary */}
       <div className="v2-section-card">
-        <div className="v2-section-header" onClick={() => toggleSection('summary')}>
+        <div className="v2-section-header" role="button" tabIndex={0} aria-expanded={isSectionOpen('summary')} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSection('summary'); } }} onClick={() => toggleSection('summary')}>
           <span className="v2-sec-icon">📝</span>
           <span className="v2-sec-title">Professional Summary</span>
           <span className="v2-sec-arrow">{isSectionOpen('summary') ? '▲' : '▼'}</span>
@@ -836,7 +823,7 @@ export function Editor() {
           renderListSection(sec)
         ) : (
           <div className="v2-section-card" key={sec.key}>
-            <div className="v2-section-header" onClick={() => toggleSection(sec.key)}>
+            <div className="v2-section-header" role="button" tabIndex={0} aria-expanded={isSectionOpen(sec.key)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSection(sec.key); } }} onClick={() => toggleSection(sec.key)}>
               <span className="v2-sec-icon">{sec.icon}</span>
               <span className="v2-sec-title">{sec.label}</span>
               <span className="v2-sec-arrow">{isSectionOpen(sec.key) ? '▲' : '▼'}</span>
@@ -888,421 +875,24 @@ export function Editor() {
     </div>
   );
 
-  const renderCustomize = () => {
-    const curColor = customization.primaryColor || '#1E293B';
-    const colorSwatches = [
-      '#1E293B', '#475569', '#0D9488', '#0284C7', '#0EA5E9',
-      '#2563EB', '#4F46E5', '#7C3AED', '#9333EA', '#831843',
-      '#E11D48', '#F43F5E', '#FF5722', '#2E7D32', '#6F4E37'
-    ];
-
-    return (
-      <div className="v2-workspace-scroll" style={{ padding: '4px' }}>
-        {/* 1. Design Templates */}
-        <div className="cz-card">
-          <div className="cz-card-header">
-            <h3 className="cz-card-title">🎨 Design Templates</h3>
-            <button type="button" className="v2-btn-outline" style={{ padding: '4px 10px', fontSize: '11px' }} onClick={() => toggleSetting('Design Templates')}>
-              {openSettingGroups.includes('Design Templates') ? 'Hide ▲' : 'Show ▼'}
-            </button>
-          </div>
-          <p className="cz-card-subtitle">Update your entire resume design with one click ℹ️</p>
-
-          <div className="v2-template-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
-            {TEMPLATES_META.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`cz-option-card ${draft.templateId === t.id ? 'active' : ''}`}
-                style={{ padding: '10px 6px', textAlign: 'left', alignItems: 'flex-start' }}
-                onClick={() => update((r) => ({ ...r, templateId: t.id }))}
-              >
-                <span className="label" style={{ fontSize: '12px', fontWeight: 800 }}>{t.name}</span>
-                <span style={{ fontSize: '10px', color: '#9CA3AF', marginTop: '2px' }}>{t.id}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* 2. Layout */}
-        <div className="cz-card">
-          <h3 className="cz-card-title" style={{ marginBottom: '14px' }}>Layout</h3>
-
-          <div className="cz-label">Columns</div>
-          <div className="cz-option-grid cz-option-grid-3">
-            {[
-              { id: '1', label: 'One', icon: '☰' },
-              { id: '2', label: 'Two', icon: '☷' },
-              { id: 'mix', label: 'Mix', icon: '☶' },
-            ].map((col) => (
-              <div
-                key={col.id}
-                className={`cz-option-card ${customization.columns === col.id || (!customization.columns && col.id === '1') ? 'active' : ''}`}
-                onClick={() => updateSettings({ columns: col.id as any })}
-              >
-                <span className="icon">{col.icon}</span>
-                <span className="label">{col.label}</span>
-              </div>
-            ))}
-          </div>
-
-          <div className="cz-label" style={{ marginTop: '16px' }}>Change Section Layout</div>
-          <div className="cz-reorder-list">
-            {[
-              { key: 'personal', label: 'Personal Details', icon: '👤' },
-              { key: 'summary', label: 'Profile', icon: '📝' },
-              { key: 'experience', label: 'Professional Experience', icon: '💼' },
-              { key: 'education', label: 'Education', icon: '🎓' },
-              { key: 'skills', label: 'Skills', icon: '💡' },
-              { key: 'languages', label: 'Languages', icon: '🌐' },
-              { key: 'projects', label: 'Projects', icon: '📂' },
-              { key: 'page-break', label: 'Page break', icon: '📄' },
-            ].map((sec) => (
-              <div key={sec.key} className="cz-reorder-item">
-                <div>
-                  <span className="cz-reorder-handle">⋮⋮</span>
-                  <span>{sec.icon}</span>
-                  <span style={{ marginLeft: '8px' }}>{sec.label}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* 3. Font Size */}
-        <div className="cz-card">
-          <h3 className="cz-card-title" style={{ marginBottom: '14px' }}>Font Size</h3>
-
-          <TrackStepper
-            label="Base Font Size"
-            value={customization.fontSize || 9}
-            min={7}
-            max={14}
-            step={0.5}
-            unit="pt"
-            onChange={(val) => updateSettings({ fontSize: val })}
-          />
-          <TrackStepper
-            label="Full Name"
-            value={customization.nameFontSizeOffset ?? 14}
-            min={8}
-            max={24}
-            step={0.5}
-            unit="pt"
-            onChange={(val) => updateSettings({ nameFontSizeOffset: val })}
-          />
-          <TrackStepper
-            label="Professional Title"
-            value={customization.titleFontSizeOffset ?? 6.5}
-            min={0}
-            max={12}
-            step={0.5}
-            unit="pt"
-            onChange={(val) => updateSettings({ titleFontSizeOffset: val })}
-          />
-          <TrackStepper
-            label="Section Headings"
-            value={customization.headingFontSizeOffset ?? 1}
-            min={0}
-            max={8}
-            step={0.5}
-            unit="pt"
-            onChange={(val) => updateSettings({ headingFontSizeOffset: val })}
-          />
-          <TrackStepper
-            label="Entry Header"
-            value={customization.entryHeaderOffset ?? 0}
-            min={0}
-            max={6}
-            step={0.5}
-            unit="pt"
-            onChange={(val) => updateSettings({ entryHeaderOffset: val })}
-          />
-        </div>
-
-        {/* 4. Spacing */}
-        <div className="cz-card">
-          <h3 className="cz-card-title" style={{ marginBottom: '14px' }}>Spacing</h3>
-
-          <TrackStepper
-            label="Line Height"
-            value={customization.lineHeight || 1.1}
-            min={0.9}
-            max={1.8}
-            step={0.05}
-            onChange={(val) => updateSettings({ lineHeight: val })}
-          />
-          <TrackStepper
-            label="Space Between Elements"
-            value={customization.sectionSpacing || 12}
-            min={4}
-            max={24}
-            step={1}
-            unit="px"
-            onChange={(val) => updateSettings({ sectionSpacing: val })}
-          />
-          <TrackStepper
-            label="Left & Right Margin"
-            value={customization.marginHorizontal || 10}
-            min={4}
-            max={24}
-            step={1}
-            unit="mm"
-            onChange={(val) => updateSettings({ marginHorizontal: val })}
-          />
-          <TrackStepper
-            label="Top & Bottom Margin"
-            value={customization.marginVertical || 10}
-            min={4}
-            max={24}
-            step={1}
-            unit="mm"
-            onChange={(val) => updateSettings({ marginVertical: val })}
-          />
-        </div>
-
-        {/* 5. Entry Layout */}
-        <div className="cz-card">
-          <h3 className="cz-card-title" style={{ marginBottom: '14px' }}>Entry Layout</h3>
-
-          <div className="cz-label">Structure</div>
-          <div className="cz-option-grid cz-option-grid-2">
-            <div
-              className={`cz-option-card ${customization.entryStructure !== 'columns' ? 'active' : ''}`}
-              onClick={() => updateSettings({ entryStructure: 'full' })}
-            >
-              <span className="icon">☰</span>
-              <span className="label">Full Width</span>
-            </div>
-            <div
-              className={`cz-option-card ${customization.entryStructure === 'columns' ? 'active' : ''}`}
-              onClick={() => updateSettings({ entryStructure: 'columns' })}
-            >
-              <span className="icon">☷</span>
-              <span className="label">Columns</span>
-            </div>
-          </div>
-
-          <div className="cz-label">Date & Location Position</div>
-          <div className="cz-segmented-bar">
-            <button
-              type="button"
-              className={`cz-seg-btn ${customization.datePosition !== 'below' ? 'active' : ''}`}
-              onClick={() => updateSettings({ datePosition: 'right' })}
-            >
-              Right
-            </button>
-            <button
-              type="button"
-              className={`cz-seg-btn ${customization.datePosition === 'below' ? 'active' : ''}`}
-              onClick={() => updateSettings({ datePosition: 'below' })}
-            >
-              Below Title
-            </button>
-          </div>
-
-          <div className="cz-label">Entry Header Split</div>
-          <div className="cz-segmented-bar">
-            <button
-              type="button"
-              className={`cz-seg-btn ${customization.entryHeaderSplit !== 'manual' ? 'active' : ''}`}
-              onClick={() => updateSettings({ entryHeaderSplit: 'auto' })}
-            >
-              Auto
-            </button>
-            <button
-              type="button"
-              className={`cz-seg-btn ${customization.entryHeaderSplit === 'manual' ? 'active' : ''}`}
-              onClick={() => updateSettings({ entryHeaderSplit: 'manual' })}
-            >
-              Manual
-            </button>
-          </div>
-        </div>
-
-        {/* 6. Section Headings */}
-        <div className="cz-card">
-          <h3 className="cz-card-title" style={{ marginBottom: '14px' }}>Section Headings</h3>
-
-          <div className="cz-label">Style</div>
-          <div className="cz-style-grid">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((s) => (
-              <div
-                key={s}
-                className={`cz-style-tile ${(customization.headingStyle || 1) === s ? 'active' : ''}`}
-                onClick={() => updateSettings({ headingStyle: s as any })}
-              >
-                <div style={{
-                  width: '80%',
-                  height: s === 1 ? '2px' : s === 2 ? '100%' : '3px',
-                  background: s === 2 ? '#EEF2FF' : '#6366F1',
-                  borderBottom: s === 1 ? '2px solid #6366F1' : 'none',
-                  borderRadius: s === 2 ? '4px' : '1px'
-                }} />
-              </div>
-            ))}
-          </div>
-
-          <div className="cz-label">Capitalization</div>
-          <div className="cz-segmented-bar">
-            <button
-              type="button"
-              className={`cz-seg-btn ${customization.headingCase !== 'uppercase' ? 'active' : ''}`}
-              onClick={() => updateSettings({ headingCase: 'capitalize' })}
-            >
-              Capitalize
-            </button>
-            <button
-              type="button"
-              className={`cz-seg-btn ${customization.headingCase === 'uppercase' ? 'active' : ''}`}
-              onClick={() => updateSettings({ headingCase: 'uppercase' })}
-            >
-              Uppercase
-            </button>
-          </div>
-
-          <div className="cz-label">Icons</div>
-          <div className="cz-segmented-bar">
-            <button
-              type="button"
-              className={`cz-seg-btn ${customization.headingIcons === 'none' || !customization.headingIcons ? 'active' : ''}`}
-              onClick={() => updateSettings({ headingIcons: 'none' })}
-            >
-              None
-            </button>
-            <button
-              type="button"
-              className={`cz-seg-btn ${customization.headingIcons === 'outline' ? 'active' : ''}`}
-              onClick={() => updateSettings({ headingIcons: 'outline' })}
-            >
-              Outline
-            </button>
-            <button
-              type="button"
-              className={`cz-seg-btn ${customization.headingIcons === 'filled' ? 'active' : ''}`}
-              onClick={() => updateSettings({ headingIcons: 'filled' })}
-            >
-              Filled
-            </button>
-          </div>
-        </div>
-
-        {/* 7. Font Selection */}
-        <div className="cz-card">
-          <h3 className="cz-card-title" style={{ marginBottom: '14px' }}>Font</h3>
-
-          <label className="v2-input-field" style={{ marginBottom: '12px' }}>
-            <span>Body Font</span>
-            <select value={customization.fontFamily || 'Inter'} onChange={(e) => updateSettings({ fontFamily: e.target.value })}>
-              <option value="Inter">Inter (Modern Clean)</option>
-              <option value="Source Sans Pro">Source Sans Pro</option>
-              <option value="Roboto">Roboto</option>
-              <option value="Outfit">Outfit</option>
-              <option value="Georgia">Georgia (Classic Serif)</option>
-              <option value="Merriweather">Merriweather</option>
-              <option value="Playfair Display">Playfair Display</option>
-            </select>
-          </label>
-
-          <label className="v2-input-field">
-            <span>Name Font</span>
-            <select value={customization.headerFontFamily || 'same'} onChange={(e) => updateSettings({ headerFontFamily: e.target.value })}>
-              <option value="same">Same as body font</option>
-              <option value="Playfair Display">Playfair Display</option>
-              <option value="Outfit">Outfit</option>
-              <option value="Space Grotesk">Space Grotesk</option>
-              <option value="Georgia">Georgia</option>
-            </select>
-          </label>
-        </div>
-
-        {/* 8. Colors */}
-        <div className="cz-card">
-          <h3 className="cz-card-title" style={{ marginBottom: '14px' }}>Colors</h3>
-
-          <div className="cz-label">Palette Swatches</div>
-          <div className="cz-color-grid">
-            {colorSwatches.map((hex) => (
-              <div
-                key={hex}
-                className={`cz-color-swatch ${curColor === hex ? 'active' : ''}`}
-                style={{ backgroundColor: hex }}
-                onClick={() => updateSettings({ primaryColor: hex })}
-              >
-                {curColor === hex && <span className="check">✓</span>}
-              </div>
-            ))}
-          </div>
-
-          <div className="cz-label">Apply Accent Color</div>
-          <div className="cz-checklist-grid">
-            <label className="cz-checkbox-label">
-              <input type="checkbox" defaultChecked />
-              <span>Name</span>
-            </label>
-            <label className="cz-checkbox-label">
-              <input type="checkbox" defaultChecked />
-              <span>Job title</span>
-            </label>
-            <label className="cz-checkbox-label">
-              <input type="checkbox" defaultChecked />
-              <span>Headings</span>
-            </label>
-            <label className="cz-checkbox-label">
-              <input type="checkbox" defaultChecked />
-              <span>Headings line</span>
-            </label>
-            <label className="cz-checkbox-label">
-              <input type="checkbox" defaultChecked />
-              <span>Dots/bars/bubbles</span>
-            </label>
-            <label className="cz-checkbox-label">
-              <input type="checkbox" />
-              <span>Dates</span>
-            </label>
-            <label className="cz-checkbox-label">
-              <input type="checkbox" />
-              <span>Link icons</span>
-            </label>
-            <label className="cz-checkbox-label">
-              <input type="checkbox" />
-              <span>Header icons</span>
-            </label>
-          </div>
-        </div>
-
-        {/* 9. Header */}
-        <div className="cz-card">
-          <h3 className="cz-card-title" style={{ marginBottom: '14px' }}>Header</h3>
-
-          <div className="cz-label">Text Alignment</div>
-          <div className="cz-option-grid cz-option-grid-2">
-            <div
-              className={`cz-option-card ${customization.headerAlign !== 'center' ? 'active' : ''}`}
-              onClick={() => updateSettings({ headerAlign: 'left' })}
-            >
-              <span className="icon">📄</span>
-              <span className="label">Left</span>
-            </div>
-            <div
-              className={`cz-option-card ${customization.headerAlign === 'center' ? 'active' : ''}`}
-              onClick={() => updateSettings({ headerAlign: 'center' })}
-            >
-              <span className="icon">📄</span>
-              <span className="label">Center</span>
-            </div>
-          </div>
-
-          <div className="cz-label">Details Arrangement</div>
-          <div className="cz-segmented-bar">
-            <button type="button" className="cz-seg-btn active">Bar (|)</button>
-            <button type="button" className="cz-seg-btn">Bullet (•)</button>
-            <button type="button" className="cz-seg-btn">Icon</button>
-          </div>
-        </div>
+  const renderCustomize = () => (
+    <div className="v2-workspace-scroll">
+      <div className="cz-card"><h3 className="cz-card-title">Choose your starting canvas</h3><p className="cz-card-subtitle">Your content stays with you when you switch designs.</p>
+        <div className="v2-template-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>{TEMPLATES_META.map(t => <button key={t.id} type="button" className={'cz-option-card ' + (draft.templateId === t.id ? 'active' : '')} aria-pressed={draft.templateId === t.id} onClick={() => update(r => ({ ...r, templateId: t.id }))}>{t.name}</button>)}</div>
       </div>
-    );
-  };
+      <div className="cz-card"><h3 className="cz-card-title">Typography & spacing</h3>
+        <label className="v2-input-field">Font family<select value={customization.fontFamily} onChange={e => updateSettings({ fontFamily: e.target.value })}>{['Arial', 'Georgia', 'Inter', 'DM Sans', 'Manrope', 'Source Sans Pro', 'Times New Roman'].map(font => <option key={font}>{font}</option>)}</select></label>
+        <StepperControl label="Body size" value={customization.fontSize || 9} min={8} max={11} step={.5} unit="pt" onChange={fontSize => updateSettings({ fontSize })} />
+        <StepperControl label="Line height" value={customization.lineHeight || 1.1} min={1} max={1.35} step={.05} onChange={lineHeight => updateSettings({ lineHeight })} />
+        <StepperControl label="Side margins" value={customization.marginLR || 10} min={8} max={25} unit="mm" onChange={marginLR => updateSettings({ marginLR })} />
+        <StepperControl label="Top & bottom margins" value={customization.marginTB || 10} min={8} max={25} unit="mm" onChange={marginTB => updateSettings({ marginTB })} />
+        <StepperControl label="Entry spacing" value={customization.spaceEntries || 4} min={3} max={8} onChange={spaceEntries => updateSettings({ spaceEntries })} />
+        <p className="quality-note">Templates keep their own layout and heading styles. Check the live preview as you adjust the spacing.</p>
+      </div>
+      <div className="cz-card"><h3 className="cz-card-title">Accent color</h3><p className="cz-card-subtitle">A small detail that makes it yours.</p><div className="cz-color-grid">{['#23634e','#0F2942','#64748b','#0d9488','#0ea5e9','#2563eb','#7c3aed','#9f5067','#9a6b36','#111827'].map(color => <button key={color} type="button" className={'cz-color-swatch ' + (customization.accentColor === color ? 'active' : '')} aria-label={'Accent ' + color} aria-pressed={customization.accentColor === color} style={{ background: color }} onClick={() => updateSettings({ accentColor: color })}>{customization.accentColor === color ? '✓' : ''}</button>)}</div><label className="v2-input-field" style={{ marginTop: 15 }}>Custom accent<input type="color" value={customization.accentColor || '#2563eb'} onChange={e => updateSettings({ accentColor: e.target.value })} /></label></div>
+      <div className="cz-card"><h3 className="cz-card-title">Export your finished version</h3><p className="quality-note">Export opens your browser’s print dialog. Select “Save as PDF”, use A4 paper, and turn off browser headers and footers. Text stays selectable.</p><p className="quality-note">₹30 unlocks this version. Content or design changes require a new purchase. Review every page before exporting.</p></div>
+    </div>
+  );
 
   const runAiAction = async (endpoint: string, body: Record<string, unknown>) => {
     setAiRunning(true);
@@ -1326,8 +916,8 @@ export function Editor() {
       <div className="v2-ai-banner">
         <span className="v2-ai-badge-icon">⚡</span>
         <div>
-          <h3>HireUp AI Intelligence Engine</h3>
-          <p>Powered by advanced LLMs · Fast, accurate, privacy-first</p>
+          <h3>A writing partner, right here.</h3>
+          <p>Review every suggestion. Your experience stays the source.</p>
         </div>
       </div>
 
@@ -1341,6 +931,8 @@ export function Editor() {
           <div
             key={t.key}
             className={`v2-ai-tool-card ${aiTool === t.key ? 'active' : ''}`}
+            role="button" tabIndex={0} aria-pressed={aiTool === t.key}
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setAiTool(t.key); setAiResult(null); setAiError(null); } }}
             onClick={() => { setAiTool(t.key); setAiResult(null); setAiError(null); }}
           >
             <div className="v2-ai-card-left">
@@ -1350,7 +942,7 @@ export function Editor() {
                 <small>{t.desc}</small>
               </div>
             </div>
-            <button type="button" className="v2-ai-select-btn">{aiTool === t.key ? 'Selected ✓' : 'Select'}</button>
+            <span className="v2-ai-select-btn">{aiTool === t.key ? 'Selected ✓' : 'Select'}</span>
           </div>
         ))}
       </div>
@@ -1401,13 +993,19 @@ export function Editor() {
           <div>
             {input('Job Title', aiJobTitle, setAiJobTitle, 'e.g. Software Engineer')}
             {input('Company Name', aiCompany, setAiCompany, 'e.g. Google')}
-            <button type="button" className="v2-btn-pink" disabled={aiRunning || !aiJobTitle || !aiCompany} onClick={() => runAiAction('cover-letter', { resumeData: data, jobTitle: aiJobTitle, companyName: aiCompany, tone: aiCoverTone })}>
+            <label className="v2-input-field">Job description (optional)<textarea rows={4} value={aiJobDesc} maxLength={5000} onChange={e => setAiJobDesc(e.target.value)} /></label>
+            <label className="v2-input-field">Tone<select value={aiCoverTone} onChange={e => setAiCoverTone(e.target.value as typeof aiCoverTone)}><option value="professional">Professional</option><option value="enthusiastic">Enthusiastic</option><option value="concise">Concise</option></select></label>
+            <button type="button" className="v2-btn-pink" disabled={aiRunning || aiJobTitle.trim().length < 2 || !aiCompany.trim()} onClick={() => runAiAction('cover-letter', { resumeData: data, jobTitle: aiJobTitle, companyName: aiCompany, jobDescription: aiJobDesc, tone: aiCoverTone })}>
               {aiRunning ? 'Drafting...' : '📄 Draft Cover Letter'}
             </button>
           </div>
         )}
 
         {/* Results */}
+        <p className="quality-note">Your resume content is sent to AI providers when you run a tool. Verify the facts and wording before applying a result.</p>
+        {aiResult?.tool === 'check-grammar' && typeof aiResult.data?.corrected === 'string' && <div className="v2-ai-result"><h4>Suggested revision</h4><p>{aiResult.data.corrected}</p>{Array.isArray(aiResult.data.issues) && aiResult.data.issues.map((issue: any, i: number) => <p key={i}><strong>{issue.original}</strong> → {issue.suggestion}<br />{issue.explanation}</p>)}<button className="v2-btn-outline" onClick={async () => { try { await navigator.clipboard.writeText(aiResult.data.corrected); setCopyNotice('Revision copied. Paste it into the section you want to update.'); } catch { setCopyNotice('Could not copy. Select and copy the revision above.'); } }}>Copy revision</button></div>}
+        {aiResult?.tool === 'translate' && aiResult.data?.translatedResume && <div className="v2-ai-result"><h4>Translation preview · {aiResult.data.targetLanguage}</h4><p>{aiResult.data.translatedResume.summary}</p>{aiResult.data.translatedResume.experience?.map((entry: any, i: number) => <div key={i}><strong>{entry.role} · {entry.company}</strong><ul>{(entry.highlights || entry.bullets || []).map((text: string, j: number) => <li key={j}>{text}</li>)}</ul></div>)}{aiResult.data.translatedResume.projects?.map((entry: any, i: number) => <p key={i}><strong>{entry.name}</strong><br />{entry.description}</p>)}<button className="v2-btn-pink" onClick={() => { updateContent(current => ({ ...current, summary: aiResult.data.translatedResume.summary, experience: aiResult.data.translatedResume.experience, projects: aiResult.data.translatedResume.projects, education: aiResult.data.translatedResume.education || current.education })); setAiResult(null); }}>Apply translation</button><p className="quality-note">Review the translation before applying it. Undo is available in the toolbar.</p></div>}
+        {copyNotice && <p role="status" className="quality-note">{copyNotice}</p>}
         {aiError && <div className="v2-ai-error">⚠️ {aiError}</div>}
         {aiResult?.data?.summary && (
           <div className="v2-ai-result">
@@ -1420,7 +1018,7 @@ export function Editor() {
           <div className="v2-ai-result">
             <h4>📄 Cover Letter</h4>
             <pre>{aiResult.data.coverLetter}</pre>
-            <button type="button" className="v2-btn-pink" onClick={() => { navigator.clipboard.writeText(aiResult.data.coverLetter); alert('Copied to clipboard!'); }}>📋 Copy to Clipboard</button>
+            <button type="button" className="v2-btn-pink" onClick={async () => { try { await navigator.clipboard.writeText(aiResult.data.coverLetter); setCopyNotice('Cover letter copied.'); } catch { setCopyNotice('Could not copy. Select and copy the letter above.'); } }}>Copy cover letter</button>
           </div>
         )}
       </div>
@@ -1434,25 +1032,28 @@ export function Editor() {
         <header className="v2-toolbar-wrapper">
           <div className="v2-toolbar">
             <div className="v2-toolbar-left">
-              <Link to="/dashboard" className="v2-back-link">
+              <Link to="/resumes" className="v2-back-link" aria-label="Save and return to my resumes" onClick={async e => { e.preventDefault(); try { await persistDraft(); navigate('/resumes'); } catch { setSaveState('error'); } }}>
                 <span className="v2-back-arrow">←</span>
-                <span className="v2-back-text">Dashboard</span>
+                <span className="v2-back-text">My resumes</span>
               </Link>
               
               <div className="v2-undo-redo">
-                <button type="button" disabled={!history.current.length} onClick={undo}>↩</button>
-                <button type="button" disabled={!future.current.length} onClick={redo}>↪</button>
+                <button type="button" aria-label="Undo" disabled={!history.current.length} onClick={undo}>↩</button>
+                <button type="button" aria-label="Redo" disabled={!future.current.length} onClick={redo}>↪</button>
               </div>
             </div>
 
             <div className="v2-toolbar-center">
               <input
                 className="v2-title-input"
+                aria-label="Resume name"
+                disabled={paying}
+                maxLength={100}
                 value={draft.title}
                 onChange={(e) => update((r) => ({ ...r, title: e.target.value }))}
                 placeholder="Resume Title"
               />
-              <span className="v2-save-status">{saveState === 'saving' ? '⏳ Saving...' : '✓ Saved'}</span>
+              <span className="v2-save-status" role="status">{saveState === 'error' ? 'Changes not saved' : saveState === 'saving' ? 'Saving…' : '✓ All changes saved'}</span>
               {!isCurrentStatePaid && (
                 <span className="v2-unpaid-notice-badge" title="Changes to resume text or design require a new ₹30 entitlement">
                   Changes require new ₹30 download
@@ -1515,8 +1116,9 @@ export function Editor() {
           </div>
         </header>
 
+        {saveState === 'error' && <div className="editor-notice" role="alert"><span>Your latest changes haven’t saved. Check your connection and resume name.</span><button className="text-button" onClick={() => { void persistDraft().catch(() => {}); }}>Retry save</button></div>}
         {/* Main Body */}
-        <div className="v2-editor-body">
+        <div className="v2-editor-body" {...(paying ? { inert: '' } : {})} aria-busy={paying}>
           {/* Left Controls Rail */}
           <aside className="v2-left-panel">
             <nav className="v2-tabs-bar">
